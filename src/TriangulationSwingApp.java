@@ -1,209 +1,230 @@
+import javax.swing.*;
+import java.awt.*;
+import java.awt.event.*;
+import java.util.*;
 
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
+public class TriangulationSwingApp {
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            JFrame frame = new JFrame("Triangulation Ч простой пример");
+            frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+            frame.setSize(800, 600);
 
-/**
- * A Java implementation of an incremental 2D Delaunay triangulation algorithm.
- *
- * @author Johannes Diemke
- */
-public class DelaunayTriangulator {
+            TriangulationPanel panel = new TriangulationPanel();
+            frame.add(panel, BorderLayout.CENTER);
 
-    private List<Vector2D> pointSet;
-    private TriangleSoup triangleSoup;
+            JPanel controls = new JPanel();
+            JButton triBtn = new JButton("Triangulate");
+            JButton clearBtn = new JButton("Clear");
+            controls.add(triBtn);
+            controls.add(clearBtn);
 
-    /**
-     * Constructor of the SimpleDelaunayTriangulator class used to create a new
-     * triangulator instance.
-     *
-     * @param pointSet The point set to be triangulated
-     */
-    public DelaunayTriangulator(List<Vector2D> pointSet) {
-        this.pointSet = pointSet;
-        this.triangleSoup = new TriangleSoup();
+            triBtn.addActionListener(e -> {
+                panel.triangulate();
+            });
+            clearBtn.addActionListener(e -> panel.clear());
+
+            frame.add(controls, BorderLayout.SOUTH);
+            frame.setVisible(true);
+        });
+    }
+}
+
+class TriangulationPanel extends JPanel {
+    java.util.List<Point2> points = new ArrayList<>();
+    java.util.List<Triangle> triangles = new ArrayList<>();
+
+    TriangulationPanel() {
+        setBackground(Color.WHITE);
+        addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e)) {
+                    points.add(new Point2(e.getX(), e.getY()));
+                    triangles.clear();
+                    repaint();
+                } else if (SwingUtilities.isRightMouseButton(e)) {
+                    if (!points.isEmpty()) {
+                        points.remove(points.size() - 1);
+                        triangles.clear();
+                        repaint();
+                    }
+                }
+            }
+        });
     }
 
-    /**
-     * This method generates a Delaunay triangulation from the specified point
-     * set.
-     *
-     * @throws NotEnoughPointsException Thrown when the point set contains less than three points
-     */
-    public void triangulate() throws NotEnoughPointsException {
-        triangleSoup = new TriangleSoup();
+    void clear() {
+        points.clear();
+        triangles.clear();
+        repaint();
+    }
 
-        if (pointSet == null || pointSet.size() < 3) {
-            throw new NotEnoughPointsException("Less than three points in point set.");
+    void triangulate() {
+        triangles = Delaunay.simpleDelaunay(points);
+        repaint();
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+        super.paintComponent(g);
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setStroke(new BasicStroke(1f));
+        for (Triangle t : triangles) {
+            int[] xs = {(int) t.a.x, (int) t.b.x, (int) t.c.x};
+            int[] ys = {(int) t.a.y, (int) t.b.y, (int) t.c.y};
+            g2.setColor(new Color(200, 230, 255, 180));
+            g2.fillPolygon(xs, ys, 3);
+            g2.setColor(Color.BLUE);
+            g2.drawPolygon(xs, ys, 3);
         }
 
-        /**
-         * In order for the in circumcircle test to not consider the vertices of
-         * the super triangle we have to start out with a big triangle
-         * containing the whole point set. We have to scale the super triangle
-         * to be very large. Otherwise the triangulation is not convex.
-         */
-        double maxOfAnyCoordinate = 0.0d;
 
-        for (Vector2D vector : getPointSet()) {
-            maxOfAnyCoordinate = Math.max(Math.max(vector.x, vector.y), maxOfAnyCoordinate);
+        g2.setColor(Color.RED);
+        for (Point2 p : points) {
+            g2.fillOval((int) p.x - 3, (int) p.y - 3, 6, 6);
         }
 
-        maxOfAnyCoordinate *= 16.0d;
+        g2.dispose();
+    }
+}
 
-        Vector2D p1 = new Vector2D(0.0d, 3.0d * maxOfAnyCoordinate);
-        Vector2D p2 = new Vector2D(3.0d * maxOfAnyCoordinate, 0.0d);
-        Vector2D p3 = new Vector2D(-3.0d * maxOfAnyCoordinate, -3.0d * maxOfAnyCoordinate);
 
-        Triangle2D superTriangle = new Triangle2D(p1, p2, p3);
+class Point2 {
+    double x, y;
 
-        triangleSoup.add(superTriangle);
+    Point2(double x, double y) { this.x = x; this.y = y; }
+}
 
-        for (int i = 0; i < pointSet.size(); i++) {
-            Triangle2D triangle = triangleSoup.findContainingTriangle(pointSet.get(i));
+class Edge {
+    Point2 p1, p2;
+    Edge(Point2 a, Point2 b) { p1 = a; p2 = b; }
 
-            if (triangle == null) {
-                /**
-                 * If no containing triangle exists, then the vertex is not
-                 * inside a triangle (this can also happen due to numerical
-                 * errors) and lies on an edge. In order to find this edge we
-                 * search all edges of the triangle soup and select the one
-                 * which is nearest to the point we try to add. This edge is
-                 * removed and four new edges are added.
-                 */
-                Edge2D edge = triangleSoup.findNearestEdge(pointSet.get(i));
+    @Override
+    public boolean equals(Object o) {
+        if (!(o instanceof Edge)) return false;
+        Edge e = (Edge) o;
+        return (e.p1 == p1 && e.p2 == p2) || (e.p1 == p2 && e.p2 == p1);
+    }
 
-                Triangle2D first = triangleSoup.findOneTriangleSharing(edge);
-                Triangle2D second = triangleSoup.findNeighbour(first, edge);
+    @Override
+    public int hashCode() {
+        int h1 = System.identityHashCode(p1);
+        int h2 = System.identityHashCode(p2);
+        return h1 ^ h2;
+    }
+}
 
-                Vector2D firstNoneEdgeVertex = first.getNoneEdgeVertex(edge);
-                Vector2D secondNoneEdgeVertex = second.getNoneEdgeVertex(edge);
+class Triangle {
+    Point2 a, b, c;
+    Circle circum;
 
-                triangleSoup.remove(first);
-                triangleSoup.remove(second);
+    Triangle(Point2 a, Point2 b, Point2 c) {
+        this.a = a; this.b = b; this.c = c;
+        circum = circumcircle(a, b, c);
+    }
 
-                Triangle2D triangle1 = new Triangle2D(edge.a, firstNoneEdgeVertex, pointSet.get(i));
-                Triangle2D triangle2 = new Triangle2D(edge.b, firstNoneEdgeVertex, pointSet.get(i));
-                Triangle2D triangle3 = new Triangle2D(edge.a, secondNoneEdgeVertex, pointSet.get(i));
-                Triangle2D triangle4 = new Triangle2D(edge.b, secondNoneEdgeVertex, pointSet.get(i));
+    static Circle circumcircle(Point2 p1, Point2 p2, Point2 p3) {
+        double A = p2.x - p1.x;
+        double B = p2.y - p1.y;
+        double C = p3.x - p1.x;
+        double D = p3.y - p1.y;
+        double E = A*(p1.x + p2.x) + B*(p1.y + p2.y);
+        double F = C*(p1.x + p3.x) + D*(p1.y + p3.y);
+        double G = 2*(A*(p3.y - p2.y) - B*(p3.x - p2.x));
 
-                triangleSoup.add(triangle1);
-                triangleSoup.add(triangle2);
-                triangleSoup.add(triangle3);
-                triangleSoup.add(triangle4);
+        if (Math.abs(G) < 1e-12) {
+            double minx = Math.min(p1.x, Math.min(p2.x, p3.x));
+            double miny = Math.min(p1.y, Math.min(p2.y, p3.y));
+            return new Circle(new Point2(minx, miny), 1e6);
+        }
 
-                legalizeEdge(triangle1, new Edge2D(edge.a, firstNoneEdgeVertex), pointSet.get(i));
-                legalizeEdge(triangle2, new Edge2D(edge.b, firstNoneEdgeVertex), pointSet.get(i));
-                legalizeEdge(triangle3, new Edge2D(edge.a, secondNoneEdgeVertex), pointSet.get(i));
-                legalizeEdge(triangle4, new Edge2D(edge.b, secondNoneEdgeVertex), pointSet.get(i));
-            } else {
-                /**
-                 * The vertex is inside a triangle.
-                 */
-                Vector2D a = triangle.a;
-                Vector2D b = triangle.b;
-                Vector2D c = triangle.c;
+        double cx = (D*E - B*F) / G;
+        double cy = (A*F - C*E) / G;
+        Point2 center = new Point2(cx, cy);
+        double r = Math.hypot(center.x - p1.x, center.y - p1.y);
+        return new Circle(center, r);
+    }
 
-                triangleSoup.remove(triangle);
+    boolean containsInCircumcircle(Point2 p) {
+        double dist = Math.hypot(p.x - circum.center.x, p.y - circum.center.y);
+        return dist <= circum.r + 1e-9;
+    }
+}
 
-                Triangle2D first = new Triangle2D(a, b, pointSet.get(i));
-                Triangle2D second = new Triangle2D(b, c, pointSet.get(i));
-                Triangle2D third = new Triangle2D(c, a, pointSet.get(i));
+class Circle {
+    Point2 center; double r;
+    Circle(Point2 c, double r) { center = c; this.r = r; }
+}
 
-                triangleSoup.add(first);
-                triangleSoup.add(second);
-                triangleSoup.add(third);
 
-                legalizeEdge(first, new Edge2D(a, b), pointSet.get(i));
-                legalizeEdge(second, new Edge2D(b, c), pointSet.get(i));
-                legalizeEdge(third, new Edge2D(c, a), pointSet.get(i));
+class Delaunay {
+    static java.util.List<Triangle> simpleDelaunay(java.util.List<Point2> points) {
+        java.util.List<Triangle> triangles = new ArrayList<>();
+        if (points.size() < 3) return triangles;
+
+        double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
+        for (Point2 p : points) {
+            if (p.x < minX) minX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y > maxY) maxY = p.y;
+        }
+        double dx = maxX - minX;
+        double dy = maxY - minY;
+        double deltaMax = Math.max(dx, dy) * 10;
+        Point2 p1 = new Point2(minX - deltaMax, minY - deltaMax);
+        Point2 p2 = new Point2(minX + dx/2, maxY + deltaMax);
+        Point2 p3 = new Point2(maxX + deltaMax, minY - deltaMax);
+
+        triangles.add(new Triangle(p1, p2, p3));
+
+        for (Point2 point : points) {
+            java.util.List<Triangle> bad = new ArrayList<>();
+            for (Triangle t : triangles) {
+                if (t.containsInCircumcircle(point)) bad.add(t);
+            }
+
+            java.util.List<Edge> polygon = new ArrayList<>();
+            for (Triangle bt : bad) {
+                Edge e1 = new Edge(bt.a, bt.b);
+                Edge e2 = new Edge(bt.b, bt.c);
+                Edge e3 = new Edge(bt.c, bt.a);
+                addEdgeIfUnique(polygon, e1);
+                addEdgeIfUnique(polygon, e2);
+                addEdgeIfUnique(polygon, e3);
+            }
+
+            triangles.removeAll(bad);
+
+            for (Edge e : polygon) {
+                triangles.add(new Triangle(e.p1, e.p2, point));
             }
         }
 
-        /**
-         * Remove all triangles that contain vertices of the super triangle.
-         */
-        triangleSoup.removeTrianglesUsing(superTriangle.a);
-        triangleSoup.removeTrianglesUsing(superTriangle.b);
-        triangleSoup.removeTrianglesUsing(superTriangle.c);
+        java.util.List<Triangle> result = new ArrayList<>();
+        for (Triangle t : triangles) {
+            if (usesVertex(t, p1) || usesVertex(t, p2) || usesVertex(t, p3)) continue;
+            result.add(t);
+        }
+        return result;
     }
 
-    /**
-     * This method legalizes edges by recursively flipping all illegal edges.
-     *
-     * @param triangle
-     *            The triangle
-     * @param edge
-     *            The edge to be legalized
-     * @param newVertex
-     *            The new vertex
-     */
-    private void legalizeEdge(Triangle2D triangle, Edge2D edge, Vector2D newVertex) {
-        Triangle2D neighbourTriangle = triangleSoup.findNeighbour(triangle, edge);
+    private static boolean usesVertex(Triangle t, Point2 p) {
+        return t.a == p || t.b == p || t.c == p;
+    }
 
-        /**
-         * If the triangle has a neighbor, then legalize the edge
-         */
-        if (neighbourTriangle != null) {
-            if (neighbourTriangle.isPointInCircumcircle(newVertex)) {
-                triangleSoup.remove(triangle);
-                triangleSoup.remove(neighbourTriangle);
-
-                Vector2D noneEdgeVertex = neighbourTriangle.getNoneEdgeVertex(edge);
-
-                Triangle2D firstTriangle = new Triangle2D(noneEdgeVertex, edge.a, newVertex);
-                Triangle2D secondTriangle = new Triangle2D(noneEdgeVertex, edge.b, newVertex);
-
-                triangleSoup.add(firstTriangle);
-                triangleSoup.add(secondTriangle);
-
-                legalizeEdge(firstTriangle, new Edge2D(noneEdgeVertex, edge.a), newVertex);
-                legalizeEdge(secondTriangle, new Edge2D(noneEdgeVertex, edge.b), newVertex);
+    private static void addEdgeIfUnique(java.util.List<Edge> edges, Edge e) {
+        Iterator<Edge> it = edges.iterator();
+        while (it.hasNext()) {
+            Edge ex = it.next();
+            if (ex.equals(e)) {
+                it.remove();
+                return;
             }
         }
+        edges.add(e);
     }
-
-    /**
-     * Creates a random permutation of the specified point set. Based on the
-     * implementation of the Delaunay algorithm this can speed up the
-     * computation.
-     */
-    public void shuffle() {
-        Collections.shuffle(pointSet);
-    }
-
-    /**
-     * Shuffles the point set using a custom permutation sequence.
-     *
-     * @param permutation
-     *            The permutation used to shuffle the point set
-     */
-    public void shuffle(int[] permutation) {
-        List<Vector2D> temp = new ArrayList<Vector2D>();
-        for (int i = 0; i < permutation.length; i++) {
-            temp.add(pointSet.get(permutation[i]));
-        }
-        pointSet = temp;
-    }
-
-    /**
-     * Returns the point set in form of a vector of 2D vectors.
-     *
-     * @return Returns the points set.
-     */
-    public List<Vector2D> getPointSet() {
-        return pointSet;
-    }
-
-    /**
-     * Returns the trianges of the triangulation in form of a vector of 2D
-     * triangles.
-     *
-     * @return Returns the triangles of the triangulation.
-     */
-    public List<Triangle2D> getTriangles() {
-        return triangleSoup.getTriangles();
-    }
-
 }
